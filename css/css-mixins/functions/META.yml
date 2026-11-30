@@ -788,3 +788,14 @@ links:
   - subtest: Local variable with initial keyword, complex typed
     test: dashed-function-eval.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2093217
+- product: firefox
+  results:
+  - subtest: em in argument uses the property calling context
+    test: function-property-context.html
+  - subtest: em in default uses the property calling context
+    test: function-property-context.html
+  - subtest: em in local uses the property calling context
+    test: function-property-context.html
+  - subtest: em in result uses the property calling context
+    test: function-property-context.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2099281
