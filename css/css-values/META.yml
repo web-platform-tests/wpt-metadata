@@ -3829,3 +3829,24 @@ links:
       url(https://does-not-exist.test/404.png);))'' with data-foo="3"'
     test: attr-security-if.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2096257
+- product: firefox
+  results:
+  - subtest: random() should be disallowed in @container style() query
+    test: random-in-container-query.tentative.html
+  - subtest: random() in var() should be disallowed in @container style() query
+    test: random-in-container-query.tentative.html
+  - subtest: comparing custom property to random() should be disallowed in @container
+      style() query range
+    test: random-in-container-query.tentative.html
+  - subtest: comparing custom property with random() value should be disallowed in
+      @container style() query range
+    test: random-in-container-query.tentative.html
+  - subtest: comparing two random() values should be disallowed in @container style()
+      query range
+    test: random-in-container-query.tentative.html
+  - subtest: comparing custom properties to random() should be disallowed in @container
+      style() query range
+    test: random-in-container-query.tentative.html
+  - subtest: random() in ident() should be disallowed in @container style() query
+    test: random-in-container-query.tentative.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2099122
