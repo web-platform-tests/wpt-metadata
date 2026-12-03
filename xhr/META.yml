@@ -250,3 +250,12 @@ links:
       of an author-set Content-Type'
     test: send-usp.any.worker.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2060717
+- product: firefox
+  results:
+  - subtest: Synchronous POST with a body and upload listeners does not force a CORS-preflight
+      request
+    test: cors-upload-listener-preflight.any.worker.html
+  - subtest: Synchronous POST with a body and upload listeners does not force a CORS-preflight
+      request
+    test: cors-upload-listener-preflight.any.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2101063
