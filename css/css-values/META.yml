@@ -3813,3 +3813,40 @@ links:
       preserves attr taint
     test: attr-security-animation.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2094486
+- product: firefox
+  results:
+  - subtest: ident() preserves animation taint so animation-name uses its fallback
+    test: ident-function-taint-animation.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2096066
+- product: firefox
+  results:
+  - subtest: '''--x: image-set(if(style(--true): attr(data-foo);))'' with data-foo="https://does-not-exist.test/404.png"'
+    test: attr-security-if.html
+  - subtest: '''--x: image-set(if(style(--condition-val: if(style(--true): attr(data-foo
+      type(*));)): url(https://does-not-exist.test/404.png);))'' with data-foo="3"'
+    test: attr-security-if.html
+  - subtest: '''--x: image-set(if(style(--condition-val >= attr(data-foo type(*))):
+      url(https://does-not-exist.test/404.png);))'' with data-foo="3"'
+    test: attr-security-if.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2096257
+- product: firefox
+  results:
+  - subtest: random() should be disallowed in @container style() query
+    test: random-in-container-query.tentative.html
+  - subtest: random() in var() should be disallowed in @container style() query
+    test: random-in-container-query.tentative.html
+  - subtest: comparing custom property to random() should be disallowed in @container
+      style() query range
+    test: random-in-container-query.tentative.html
+  - subtest: comparing custom property with random() value should be disallowed in
+      @container style() query range
+    test: random-in-container-query.tentative.html
+  - subtest: comparing two random() values should be disallowed in @container style()
+      query range
+    test: random-in-container-query.tentative.html
+  - subtest: comparing custom properties to random() should be disallowed in @container
+      style() query range
+    test: random-in-container-query.tentative.html
+  - subtest: random() in ident() should be disallowed in @container style() query
+    test: random-in-container-query.tentative.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2099122

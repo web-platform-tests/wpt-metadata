@@ -399,3 +399,10 @@ links:
       url: https://bugs.webkit.org/show_bug.cgi?id=123387
       results:
         - test: script-defer-xhtml.xhtml
+    - product: firefox
+      url: https://bugzilla.mozilla.org/show_bug.cgi?id=1817985
+      results:
+        - test: attr-script-fetchpriority.html
+          subtest: fetchpriority attribute on <script> elements should reflect valid IDL values
+        - test: attr-script-fetchpriority.html
+          subtest: default fetchpriority attribute on <script> elements should be 'auto'
