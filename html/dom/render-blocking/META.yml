@@ -132,3 +132,13 @@ links:
         - test: element-render-blocking-034.html
         - test: element-render-blocking-036.html
         - test: element-render-blocking-040.html
+    - product: chrome
+      url: https://crbug.com/591900019
+      results:
+        - test: link-rel-expect-supported.html
+          subtest: link.relList.supports("expect") is true
+    - product: edge
+      url: https://crbug.com/591900019
+      results:
+        - test: link-rel-expect-supported.html
+          subtest: link.relList.supports("expect") is true
