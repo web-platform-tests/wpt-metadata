@@ -152,3 +152,9 @@ links:
   results:
   - test: hover-invalidates-slotted-descendant.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2072136
+- product: firefox
+  results:
+  - subtest: ':host:has(:is(:host(.x) span)): class change on the host restyles the
+      host'
+    test: host-functional-subject-invalidation.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2103819
