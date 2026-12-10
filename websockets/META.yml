@@ -122,3 +122,12 @@ links:
   - subtest: opening an insecure WebSocket in a secure context should fail
     test: mixed-content.https.any.sharedworker.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2034642
+- product: firefox
+  results:
+  - subtest: Testing BFCache support for page with open WebSocket connection, where
+      the WebSocket connection is closed on BFCache.
+    test: back-forward-cache-closes-open-websocket-connection.tentative.window.html?default
+  - subtest: Testing BFCache support for a page with an open WebSocket connection,
+      but close it in pagehide.
+    test: back-forward-cache-with-open-websocket-connection-and-close-it-in-pagehide.window.html?default
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2103874
