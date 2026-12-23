@@ -3850,3 +3850,10 @@ links:
   - subtest: random() in ident() should be disallowed in @container style() query
     test: random-in-container-query.tentative.html
   url: https://bugzilla.mozilla.org/show_bug.cgi?id=2099122
+- product: firefox
+  results:
+  - subtest: Property width value 'max(calc(NaN * 1px + 0%), 150px)'
+    test: calc-infinity-nan-computed.html
+  - subtest: Property width value 'clamp(calc(NaN * 1px + 0%), 50px, 100px)'
+    test: calc-infinity-nan-computed.html
+  url: https://bugzilla.mozilla.org/show_bug.cgi?id=2109371
