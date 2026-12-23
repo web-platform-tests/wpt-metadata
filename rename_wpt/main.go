@@ -3,120 +3,90 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/ioutil"
 	"log"
-	"net/http"
-	"path"
+	"os"
+	"path/filepath"
+	"time"
 
-	"github.com/google/go-github/v35/github"
-	"github.com/web-platform-tests/wpt-metadata/go_util"
+	"github.com/web-platform-tests/wpt-metadata/rename_wpt/roll"
 )
 
-// This main() gets all the WPT test renaming and deletions between two WPT SHAs, then it deletes/renames
-// appropriately in the wpt-metadata repository. This program will roll in the latest WPT SHA once a day
-// through a cron job.
+// This main() rolls go_test/MANIFEST.json and go_test/WPT_SHA.json to the
+// latest WPT revision and renames/deletes metadata for WPT tests that were
+// renamed or removed, using a multi-signal, verify-before-write design (see
+// package roll). It runs daily from .github/workflows/update_wpt_manifest.yml.
+//
+// Environment:
+//
+//	WPT_MANIFEST_URL   manifest endpoint (default https://wpt.fyi/api/manifest?sha=latest)
+//	GITHUB_API_URL     GitHub REST API base (default https://api.github.com)
+//	GITHUB_TOKEN       optional token for the compare API (avoids rate limits)
+//	GITHUB_OUTPUT      GitHub Actions step outputs (hold, labels, pr_body, ...)
+//	RUNNER_TEMP        where the PR body and JSON report are written
+//	RENAME_WPT_NEW_MANIFEST / RENAME_WPT_NEW_SHA / RENAME_WPT_COMPARE_JSON
+//	                   optional offline inputs (replay/testing)
 func main() {
-	shaAfter := updateManifest()
-	if shaAfter == "" {
-		log.Fatal("Unable to update manifest and get shaAfter")
+	log.SetFlags(0)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
+	cfg := roll.Config{
+		Root:         ".",
+		Policy:       roll.DefaultPolicy(),
+		MinTestFiles: 10000,
+		Log:          os.Stdout,
+	}
+	if p := os.Getenv("RENAME_WPT_NEW_MANIFEST"); p != "" {
+		cfg.Manifests = roll.FileManifestSource{Path: p, SHA: os.Getenv("RENAME_WPT_NEW_SHA")}
+	} else {
+		cfg.Manifests = roll.HTTPManifestSource{URL: os.Getenv("WPT_MANIFEST_URL")}
+	}
+	if p := os.Getenv("RENAME_WPT_COMPARE_JSON"); p != "" {
+		cfg.Compare = roll.FileCompareSource{Path: p}
+	} else {
+		cfg.Compare = roll.GitHubCompareSource{BaseURL: os.Getenv("GITHUB_API_URL"), Token: os.Getenv("GITHUB_TOKEN")}
 	}
 
-	data, err := ioutil.ReadFile("go_test/WPT_SHA.json")
-	if err != nil {
-		log.Fatalf("Unable to read go_test/WPT_SHA.json: %s", err)
-	}
-
-	err = ioutil.WriteFile("go_test/WPT_SHA.json", []byte(shaAfter), 0644)
-	if err != nil {
-		log.Fatalf("Unable to update go_test/WPT_SHA.json with shaAfter: %s", err)
-	}
-	shaBefore := string(data)
-
-	// Plumb the SHA information from a text file, WPT SHA rolls on a daily basis
-	renames, deletes := getChangesBetweenSHAs(context.Background(), shaBefore, shaAfter)
-	if renames == nil {
-		return
-	}
-
-	fmt.Println("Renaming WPT tests...")
-	for before, after := range renames {
-		renameMetadata(before, after)
-	}
-
-	fmt.Println("Deleting WPT tests...")
-	for _, delete := range deletes {
-		go_util.DeleteTestFromMetadata(delete)
-	}
-}
-
-// renameMetadata deletes the before WPT test and adds the after WPT test, if exists.
-func renameMetadata(before, after string) {
-	metadataLinks := go_util.DeleteTestFromMetadata(before)
-	if len(metadataLinks) == 0 {
-		return
-	}
-
-	afterTestname := path.Base(after)
-	// Rename the before test name to the after test name.
-	for linkIndex, link := range metadataLinks {
-		for resultIndex := range link.Results {
-			fmt.Println("Renaming", before, after)
-			metadataLinks[linkIndex].Results[resultIndex].TestPath = afterTestname
+	// Optional local clone of web-platform-tests/wpt (blobless is enough):
+	// strict ancestry, blob-for-blob manifest verification and per-commit
+	// rename history. WPT_REPO_DIR is also honored for offline replays.
+	for _, k := range []string{"RENAME_WPT_GIT_DIR", "WPT_REPO_DIR"} {
+		if d := os.Getenv(k); d != "" {
+			cfg.Git = &roll.GitRepo{Dir: d}
+			break
 		}
 	}
 
-	for _, link := range metadataLinks {
-		go_util.WriteMetadataLink(after, link)
+	res, err := roll.Run(ctx, cfg)
+	if err != nil {
+		log.Fatalf("ERROR: aborting the roll without modifying the repository: %v", err)
 	}
-}
+	fmt.Println(roll.Summary(res))
 
-// getChangesBetweenSHAs returns all the renamed and deleted files between two WPT SHAs.
-// TODO(kyleju): In WPT tests, if we have a foo.any.js file, that would have tests
-// foo.any.html, foo.any.worker.html and foo.any.sharedworker.html. To perfectly rename/map all tests,
-// we need MANIFEST information.
-func getChangesBetweenSHAs(ctx context.Context, shaBefore, shaAfter string) (map[string]string, []string) {
-	fmt.Println("Getting WPT changes bewtween", shaBefore, "and", shaAfter)
-	if shaBefore == shaAfter {
-		fmt.Println("Nothing to do since the before/after SHAs are the same:", shaBefore)
-		return nil, nil
+	var bodyFile, reportFile string
+	if tmp := os.Getenv("RUNNER_TEMP"); tmp != "" {
+		bodyFile = filepath.Join(tmp, "rename_wpt_pr_body.md")
+		reportFile = filepath.Join(tmp, "rename_wpt_report.json")
 	}
-	githubClient := github.NewClient(nil)
-	comparison, _, err := githubClient.Repositories.CompareCommits(ctx, "web-platform-tests", "wpt", shaBefore, shaAfter)
-	if err != nil || comparison == nil {
-		fmt.Println("Failed to fetch diff for", shaBefore[:7], shaAfter[:7], ":", err.Error())
-		return nil, nil
+	if p := os.Getenv("RENAME_WPT_PR_BODY"); p != "" {
+		bodyFile = p
 	}
-
-	renames := make(map[string]string)
-	deletes := make([]string, 0)
-	for _, file := range comparison.Files {
-		if file.GetStatus() == "renamed" {
-			is, was := file.GetFilename(), file.GetPreviousFilename()
-			renames[was] = is
+	if p := os.Getenv("RENAME_WPT_REPORT"); p != "" {
+		reportFile = p
+	}
+	if err := roll.WriteOutputs(res, os.Getenv("GITHUB_OUTPUT"), os.Getenv("WPT_HARNESS_OUTCOME_FILE"), bodyFile, reportFile); err != nil {
+		log.Fatalf("ERROR: writing outputs: %v", err)
+	}
+	if res.Plan != nil {
+		for _, op := range res.Plan.Ops {
+			to := ""
+			if op.Dest != nil {
+				to = " -> " + op.Dest.TestURL()
+			}
+			fmt.Printf("%s [%s] %s%s (%s)\n", op.Kind, op.Tier, op.Source, to, op.Reason)
 		}
-
-		if file.GetStatus() == "removed" {
-			deletes = append(deletes, file.GetFilename())
+		for _, u := range res.Plan.Unresolved {
+			fmt.Printf("UNRESOLVED %s: %s\n", u.TestURL, u.Reason)
 		}
 	}
-	return renames, deletes
-}
-
-// updateManifest updates go_test/MANIFEST.json and returns the latest WPT SHA.
-func updateManifest() string {
-	resp, err := http.Get("https://wpt.fyi/api/manifest?sha=latest")
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	data, err := ioutil.ReadAll(resp.Body)
-	if err != nil {
-		return ""
-	}
-	err = ioutil.WriteFile("go_test/MANIFEST.json", data, 0644)
-	if err != nil {
-		return ""
-	}
-	sha := resp.Header.Get("x-wpt-sha")
-	return sha
 }
