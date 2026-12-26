@@ -253,3 +253,92 @@ func TestWriteMetadataLink_FileIO_OverwritesCorrectly(t *testing.T) {
 	assert.Equal(t, "a.html", metadata.Links[0].Results[0].TestPath)
 	assert.Equal(t, "d.html", metadata.Links[0].Results[1].TestPath)
 }
+
+func TestAppendMetadataLink_DifferentLabelAddsNewLink(t *testing.T) {
+	var amendment shared.MetadataLink
+	json.Unmarshal([]byte(`
+		{
+			"label": "interop-2026-view-transitions",
+			"results": [
+				{"test": "finished-promise-defers-cleanup.tentative.html"}
+			]
+		}
+	`), &amendment)
+
+	fileInBytes := []byte(`
+links:
+  - label: interop-2025-view-transitions
+    results:
+    - test: new-content-captures-clip-path.html
+`)
+	var metadata shared.Metadata
+	yaml.Unmarshal(fileInBytes, &metadata)
+
+	appendMetadataLink("abc", amendment, &metadata)
+
+	assert.Equal(t, 2, len(metadata.Links))
+	assert.Equal(t, "interop-2025-view-transitions", metadata.Links[0].Label)
+	assert.Equal(t, 1, len(metadata.Links[0].Results))
+	assert.Equal(t, "interop-2026-view-transitions", metadata.Links[1].Label)
+	assert.Equal(t, 1, len(metadata.Links[1].Results))
+	assert.Equal(t, "finished-promise-defers-cleanup.tentative.html", metadata.Links[1].Results[0].TestPath)
+}
+
+func TestAppendMetadataLink_SameLabelAppendsResult(t *testing.T) {
+	var amendment shared.MetadataLink
+	json.Unmarshal([]byte(`
+		{
+			"label": "interop-2026-view-transitions",
+			"results": [
+				{"test": "b.html"}
+			]
+		}
+	`), &amendment)
+
+	fileInBytes := []byte(`
+links:
+  - label: interop-2025-view-transitions
+    results:
+    - test: old.html
+  - label: interop-2026-view-transitions
+    results:
+    - test: a.html
+`)
+	var metadata shared.Metadata
+	yaml.Unmarshal(fileInBytes, &metadata)
+
+	appendMetadataLink("abc", amendment, &metadata)
+
+	assert.Equal(t, 2, len(metadata.Links))
+	assert.Equal(t, 1, len(metadata.Links[0].Results))
+	assert.Equal(t, 2, len(metadata.Links[1].Results))
+	assert.Equal(t, "b.html", metadata.Links[1].Results[1].TestPath)
+}
+
+func TestAppendMetadataLink_ProductMatchIsSymmetric(t *testing.T) {
+	var amendment shared.MetadataLink
+	json.Unmarshal([]byte(`
+		{
+			"url": "https://external.com/item",
+			"product": "chrome",
+			"results": [
+				{"test": "b.html"}
+			]
+		}
+	`), &amendment)
+
+	fileInBytes := []byte(`
+links:
+  - url: https://external.com/item
+    results:
+    - test: a.html
+`)
+	var metadata shared.Metadata
+	yaml.Unmarshal(fileInBytes, &metadata)
+
+	appendMetadataLink("abc", amendment, &metadata)
+
+	assert.Equal(t, 2, len(metadata.Links))
+	assert.Equal(t, "", metadata.Links[0].Product.BrowserName)
+	assert.Equal(t, "chrome", metadata.Links[1].Product.BrowserName)
+}
