@@ -21,7 +21,12 @@ func appendMetadataLink(testName string, link shared.MetadataLink, metadata *sha
 	// with it.
 	hasAdded := false
 	for index, existingLink := range metadata.Links {
-		if existingLink.URL == link.URL && link.Product.MatchesProductSpec(existingLink.Product) {
+		// Label links have no URL or product, so the label must match too;
+		// check product matching symmetrically so a specific product does not
+		// merge into a broader or empty product spec.
+		if existingLink.URL == link.URL && existingLink.Label == link.Label &&
+			link.Product.MatchesProductSpec(existingLink.Product) &&
+			existingLink.Product.MatchesProductSpec(link.Product) {
 			fmt.Println("APPEND-LINK: for test", testName, "with url", link.URL)
 			metadata.Links[index].Results = append(existingLink.Results, link.Results...)
 			hasAdded = true
