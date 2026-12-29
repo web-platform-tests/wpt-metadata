@@ -12,3 +12,10 @@ links:
           subtest: test_user_context[same_origin-new]
         - test: frames.py
           subtest: test_user_context[cross_origin-new]
+    - product: firefox
+      url: https://bugzilla.mozilla.org/show_bug.cgi?id=1987655
+      results:
+        - test: frame_ids.py
+          subtest: test_failed_navigation_keeps_ids[same_origin]
+        - test: frame_ids.py
+          subtest: test_failed_navigation_keeps_ids[cross_origin]
