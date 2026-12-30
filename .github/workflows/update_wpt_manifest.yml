@@ -3,42 +3,126 @@ on:
   schedule:
     - cron: '0 13 * * *'
   workflow_dispatch:
+# Never run two rolls at once (cron + manual dispatch would race on the same
+# PR branch and auto-merge state).
+concurrency:
+  group: update-wpt-manifest
+  cancel-in-progress: false
 jobs:
   update-wpt-manifest:
     outputs:
       prURL: ${{ steps.cpr.outputs.pull-request-url }}
+      # 'false' only when every metadata change is cross-verified; anything
+      # else (including a missing value) holds the PR.
+      hold: ${{ steps.roll.outputs.hold }}
+      labels: ${{ steps.roll.outputs.labels }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # GITHUB_TOKEN is only used to read the compare API and to inspect (and,
+    # for held rolls, disable auto-merge on) the open roll PR. The PR itself
+    # is pushed with the bot PAT.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
     - uses: actions/checkout@v2
 
     - uses: actions/setup-go@v5
       with:
-        go-version: 1.23.x
+        go-version-file: go.mod
 
+    # Never clobber human fix commits pushed onto an open bot PR: if the open
+    # bot PR contains commits by anyone other than the bot, skip today's roll
+    # (fail-open: any error here behaves like the previous workflow).
+    - name: Check for human commits on the open roll PR
+      id: guard
+      run: |
+        pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head actions/wpt-manifest --state open --json number,headRepositoryOwner \
+          --jq '[.[] | select((.headRepositoryOwner.login // "") == "wptmetadata-bot")][0].number // empty' 2>/dev/null || true)
+        echo "open_pr=$pr" >> "$GITHUB_OUTPUT"
+        humans=0
+        if [ -n "$pr" ]; then
+          humans=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json commits \
+            --jq '[.commits[].authors[] | select(.login != "wptmetadata-bot" and .email != "wptmetadata-github-bot@google.com" and .name != "wptmetadata-bot")] | length' 2>/dev/null || echo 0)
+        fi
+        if [ "${humans:-0}" -gt 0 ] 2>/dev/null; then
+          echo "PR #$pr has $humans commit(s) by humans; skipping today's roll so they are not overwritten."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        fi
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    # Blobless clone of WPT history (commits and trees, no file contents; the
+    # few blobs needed for rename detection are fetched on demand). rename_wpt
+    # uses it as a third signal: strict ancestry, blob-for-blob verification
+    # of the new manifest, and per-commit history past the compare API's
+    # 300-file cap (history-only evidence is always held for review). If the
+    # clone fails the roll falls back to the compare API alone.
+    - name: Clone WPT history
+      if: steps.guard.outputs.skip != 'true'
+      timeout-minutes: 6
+      continue-on-error: true
+      run: |
+        if ! timeout 300 git clone --bare --filter=blob:none --single-branch --branch master --no-tags \
+          https://github.com/web-platform-tests/wpt.git "$RUNNER_TEMP/wpt.git"; then
+          rm -rf "$RUNNER_TEMP/wpt.git"
+          echo "::warning::WPT clone failed or timed out; rolling with the compare API only"
+        fi
+
+    # Build outside the checkout so the binary can never be committed.
     - name: build main
-      run: go build rename_wpt/main.go
+      if: steps.guard.outputs.skip != 'true'
+      run: go build -o "$RUNNER_TEMP/rename_wpt" ./rename_wpt
 
+    # Validates inputs (manifest, SHA ancestry, compare API, WPT tree), applies only
+    # cross-verified metadata changes, writes the PR body to
+    # $RUNNER_TEMP/rename_wpt_pr_body.md and sets the outputs hold/labels.
+    # Exits non-zero (and leaves the checkout untouched) on invalid inputs.
     - name: run main
-      run: ./main
+      id: roll
+      if: steps.guard.outputs.skip != 'true'
+      timeout-minutes: 10
+      run: '"$RUNNER_TEMP/rename_wpt"'
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        RENAME_WPT_GIT_DIR: ${{ runner.temp }}/wpt.git
+
+    # A held roll must never be merged by an auto-merge that was enabled on an
+    # earlier day: disable it before pushing the new commit (the
+    # hold-for-review job below re-checks and fails loudly if it is still on).
+    - name: Disable auto-merge on the open roll PR before pushing a held roll
+      if: steps.guard.outputs.skip != 'true' && steps.roll.outputs.hold != 'false' && steps.guard.outputs.open_pr != ''
+      run: |
+        if [ "$(gh pr view "$OPEN_PR" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null')" != "false" ]; then
+          gh pr merge --disable-auto "$OPEN_PR" --repo "$GITHUB_REPOSITORY" || echo "::warning::could not disable auto-merge before pushing"
+        fi
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        OPEN_PR: ${{ steps.guard.outputs.open_pr }}
 
     - name: Create pull request
       id: cpr
+      if: steps.guard.outputs.skip != 'true'
       uses: peter-evans/create-pull-request@v5
       with:
         token: ${{ secrets.WPTMETADATA_BOT_USER_PAT }}
         title: "Update latest WPT Manifest for go_test"
         commit-message: "Run curl -s -S https://wpt.fyi/api/manifest?sha=latest >> go_test/MANIFEST.json"
-        body: |
-          This automated pull request updates the MANIFEST.json file to the latest WPT manifest daily. GitHub checks run against this manifest. If checks fail in this PR, the failing metadata should be either renamed or deleted according to the WPT repository.
+        body-path: ${{ runner.temp }}/rename_wpt_pr_body.md
         branch: actions/wpt-manifest
         delete-branch: true
         push-to-fork: wptmetadata-bot/wpt-metadata
         author: wptmetadata-bot <wptmetadata-github-bot@google.com>
         committer: wptmetadata-bot <wptmetadata-github-bot@google.com>
   # Create a separate job for only the steps that need write permissions.
+  # Auto-merge is enabled only for rolls whose every metadata change is fully
+  # cross-verified (hold == 'false'), and never on a draft PR or a PR that a
+  # human (or an earlier held roll) labeled `do not merge yet` / `interop`.
+  # Fail closed: if the PR cannot be inspected, auto-merge is not enabled.
   enable-auto-merge:
     runs-on: ubuntu-latest
     needs: update-wpt-manifest
+    if: needs.update-wpt-manifest.outputs.prURL != '' && needs.update-wpt-manifest.outputs.hold == 'false'
     # Need both permissions to enable auto merge.
     permissions:
       pull-requests: write
@@ -50,6 +134,42 @@ jobs:
     # - The test action is successful.
     # https://cli.github.com/manual/gh_pr_merge
     - name: Enable Pull Request Automerge
-      run: gh pr merge --squash --auto "${{ needs.update-wpt-manifest.outputs.prURL }}"
+      run: |
+        set -euo pipefail
+        held=$(gh pr view "$PR_URL" --json isDraft,labels \
+          --jq '.isDraft or ([.labels[].name] | any(. == "do not merge yet" or . == "interop"))')
+        if [ "$held" = "false" ]; then
+          gh pr merge --squash --auto "$PR_URL"
+        else
+          echo "PR is a draft or labeled for human review; not enabling auto-merge."
+        fi
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_URL: ${{ needs.update-wpt-manifest.outputs.prURL }}
+  # Held rolls (hold != 'false', including a missing output) get a 1-click
+  # human review instead of auto-merge: make sure auto-merge is off and label
+  # the PR. Bot PRs come from a fork, so labels are informational only; the
+  # gate is that auto-merge is never enabled for them.
+  hold-for-review:
+    runs-on: ubuntu-latest
+    needs: update-wpt-manifest
+    if: needs.update-wpt-manifest.outputs.prURL != '' && needs.update-wpt-manifest.outputs.hold != 'false'
+    permissions:
+      pull-requests: write
+      contents: write
+    steps:
+    - name: Disable auto-merge and label the PR for review
+      run: |
+        set -euo pipefail
+        if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = "true" ]; then
+          gh pr merge --disable-auto "$PR_URL"
+        fi
+        if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" != "false" ]; then
+          echo "::error::auto-merge is still enabled on held PR $PR_URL"
+          exit 1
+        fi
+        gh pr edit "$PR_URL" --add-label "${LABELS:-do not merge yet}" || echo "::warning::could not add labels"
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_URL: ${{ needs.update-wpt-manifest.outputs.prURL }}
+        LABELS: ${{ needs.update-wpt-manifest.outputs.labels }}
